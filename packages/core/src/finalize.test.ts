@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { PDFDocument, PDFName, PDFNumber, StandardFonts, degrees, type PDFPage } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFNumber, PDFRef, PDFStream, PDFString, StandardFonts, degrees, type PDFPage } from '@cantoo/pdf-lib';
 import { AUDIT_ATTACHMENT_NAME, AuditRecord, type FieldInput, type Rect } from '@sign-pdf/spec';
 import { describe, expect, it } from 'vitest';
 import {
@@ -474,6 +474,83 @@ describe('finalizeDocument', () => {
     ]);
     expect(result.audit.fields.map((field) => field.value)).toEqual(['Zoë Пример', true, 'Freedonia']);
     expect((await verifySignedPdf(result.pdf)).hasAuditRecord).toBe(true);
+  });
+
+  // A form that another tool filled in before the request was made: the values are not in the request.
+  async function prefilledPdf(): Promise<Uint8Array> {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([612, 792]);
+    const form = doc.getForm();
+    const helvetica = await doc.embedFont(StandardFonts.Helvetica);
+    const long = form.createTextField('officer.row2');
+    long.addToPage(page, { x: 72, y: 600, width: 300, height: 13, borderWidth: 0 });
+    // The filling tool chose a small size so the whole value shows.
+    long.setFontSize(5);
+    long.setText('Jane Example    President, Chief Executive Officer and Secretary    1 Example Road, Suite 100, Sampletown');
+    long.updateAppearances(helvetica);
+    const agree = form.createCheckBox('agree');
+    agree.addToPage(page, { x: 72, y: 560, width: 14, height: 14, borderWidth: 0 });
+    agree.check();
+    form.createTextField('blank').addToPage(page, { x: 72, y: 500, width: 220, height: 22, borderWidth: 0 });
+    // Filled, but with no appearance to show it: left for a viewer to draw.
+    const bare = form.createTextField('no.appearance');
+    bare.addToPage(page, { x: 72, y: 460, width: 220, height: 22, borderWidth: 0 });
+    bare.acroField.dict.set(PDFName.of('V'), PDFString.of('Shown by the viewer'));
+    bare.acroField.getWidgets()[0]?.dict.delete(PDFName.of('AP'));
+    form.createTextField('named').addToPage(page, { x: 72, y: 420, width: 220, height: 22, borderWidth: 0 });
+    form.getTextField('named').setText('Old value');
+    return doc.save({ updateFieldAppearances: false });
+  }
+
+  it('flattens form fields that were filled before the request, with the appearance the signer saw', async () => {
+    const pdf = await prefilledPdf();
+    const resolved = await resolveRequest(
+      pdf,
+      await requestFor(pdf, [
+        // Named by the request but moved by the human: drawn at the new place, so the old value is not painted.
+        { id: 'named', type: 'text', assignee: 'agent', value: 'New value', placement: { kind: 'acroField', name: 'named' } },
+      ]),
+    );
+    const moved = { page: 1, x: 300, y: 100, width: 200, height: 22 };
+    const result = await finalizeDocument(pdf, resolved, humanInput({ rects: { named: moved } }));
+
+    const after = await inspectPdf(result.pdf);
+    expect(after.acroFields.map((field) => field.name)).toEqual(['blank', 'no.appearance', 'named']);
+    const row = { page: 1, x: 72, y: 792 - 600 - 13, width: 300, height: 13 };
+    // The whole value shows, at the size the filling tool chose, inside the field.
+    for (const part of ['Jane Example', 'Sampletown']) {
+      const painted = after.text.find((item) => item.text.includes(part));
+      expectInside(painted, row);
+      expect(painted.height).toBeLessThan(6);
+    }
+    expect(after.text.some((item) => item.text === 'Old value')).toBe(false);
+    expectInside(after.text.find((item) => item.text === 'New value'), moved);
+
+    const flattened = (await readPageMarks(result.pdf, 1)).objects.filter((object) => object.name.startsWith('FlatWidget'));
+    expect(flattened.map(({ x, y }) => [x, y])).toEqual([
+      [72, 600],
+      [72, 560],
+    ]);
+  });
+
+  it.each([
+    ['an offset /BBox', [5, 5, 305, 18], { x: 67, y: 595, width: 1 }],
+    ['a /BBox larger than the widget', [0, 0, 600, 26], { x: 72, y: 600, width: 0.5 }],
+  ])('paints a prefilled appearance with %s into the widget rectangle', async (_case, bbox, expected) => {
+    const doc = await PDFDocument.load(await prefilledPdf());
+    const widget = doc.getForm().getTextField('officer.row2').acroField.getWidgets()[0];
+    const appearance = widget?.getNormalAppearance();
+    const stream = appearance instanceof PDFRef ? doc.context.lookup(appearance) : undefined;
+    if (!(stream instanceof PDFStream)) throw new Error('no appearance stream');
+    stream.dict.set(PDFName.of('BBox'), doc.context.obj(bbox));
+    const pdf = await doc.save({ updateFieldAppearances: false });
+
+    const resolved = await resolveRequest(pdf, await requestFor(pdf, [{ id: 'note', type: 'text', assignee: 'agent', value: 'x', placement: rect(1, 300, 100, 200, 22) }]));
+    const result = await finalizeDocument(pdf, resolved, humanInput({}));
+    const [first] = (await readPageMarks(result.pdf, 1)).objects.filter((object) => object.name.startsWith('FlatWidget'));
+    expect(first?.x).toBeCloseTo(expected.x, 5);
+    expect(first?.y).toBeCloseTo(expected.y, 5);
+    expect(first?.width).toBeCloseTo(expected.width, 5);
   });
 
   // Forms converted from XFA can carry a /DA with no font (no Tf operator), or no /DA at all.
