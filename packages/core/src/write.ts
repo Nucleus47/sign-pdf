@@ -4,18 +4,22 @@
 import * as fontkit from '@cantoo/fontkit';
 import {
   PDFCheckBox,
+  PDFArray,
   PDFDict,
   PDFName,
   PDFRef,
+  PDFNumber,
+  PDFStream,
   PDFTextField,
+  concatTransformationMatrix,
   drawObject,
   popGraphicsState,
   pushGraphicsState,
-  translate,
   type PDFDocument,
   type PDFFont,
   type PDFForm,
   type PDFImage,
+  type PDFWidgetAnnotation,
 } from '@cantoo/pdf-lib';
 import {
   AUDIT_ATTACHMENT_NAME,
@@ -351,31 +355,104 @@ function ensureFontInDefaultAppearance(field: PDFTextField): void {
   field.acroField.setDefaultAppearance(da.includes('Tf') || !da.trim() ? '/Helv 0 Tf 0 g' : `/Helv 0 Tf ${da.trim()}`);
 }
 
+/** The appearance a widget shows for the field's current value, if it has one. */
+function shownAppearance(doc: PDFDocument, field: PDFTextField | PDFCheckBox, widget: PDFWidgetAnnotation): PDFRef | undefined {
+  // getNormalAppearance throws when a widget has no /AP; a prefilled field can have none.
+  const normal = widget.dict.lookupMaybe(PDFName.of('AP'), PDFDict)?.get(PDFName.of('N'));
+  let appearance: PDFRef | PDFDict | undefined = normal instanceof PDFRef || normal instanceof PDFDict ? normal : undefined;
+  if (field instanceof PDFCheckBox) {
+    // A check box keeps one appearance per state; pick the one for its current value.
+    const states = appearance instanceof PDFRef ? doc.context.lookup(appearance) : appearance;
+    const state =
+      states instanceof PDFDict ? (states.get(field.acroField.getValue()) ?? states.get(PDFName.of('Off'))) : undefined;
+    appearance = state instanceof PDFRef ? state : undefined;
+  }
+  return appearance instanceof PDFRef ? appearance : undefined;
+}
+
+/** Annotation flags Hidden (2) and NoView (32): the widget is not shown. */
+const NOT_SHOWN_FLAGS = 2 | 32;
+
+const numbersOf = (value: unknown): number[] | undefined =>
+  value instanceof PDFArray ? value.asArray().map((item) => (item instanceof PDFNumber ? item.asNumber() : NaN)) : undefined;
+
+/**
+ * The matrix that places an appearance stream on its widget, as a viewer does (ISO 32000-1,
+ * 12.5.5): the stream's /BBox, transformed by its /Matrix, is fitted to the widget's /Rect.
+ * Appearances made by other tools can have a /BBox that does not start at 0 0, a size that
+ * differs from the widget, or a rotation; a plain translate would paint those in the wrong place.
+ */
+function appearanceToPage(doc: PDFDocument, appearance: PDFRef, rect: { x: number; y: number; width: number; height: number }) {
+  const stream = doc.context.lookup(appearance);
+  const dict = stream instanceof PDFStream ? stream.dict : undefined;
+  const bbox = numbersOf(dict?.get(PDFName.of('BBox')));
+  const matrix = numbersOf(dict?.get(PDFName.of('Matrix'))) ?? [1, 0, 0, 1, 0, 0];
+  const identity = [1, 0, 0, 1, rect.x, rect.y] as const;
+  if (!bbox || bbox.length !== 4 || matrix.length !== 6 || [...bbox, ...matrix].some((n) => !Number.isFinite(n))) {
+    return identity;
+  }
+  const [a, b, c, d, e, f] = matrix as [number, number, number, number, number, number];
+  const [x0, y0, x1, y1] = bbox as [number, number, number, number];
+  const bboxCorners: [number, number][] = [
+    [x0, y0],
+    [x1, y0],
+    [x0, y1],
+    [x1, y1],
+  ];
+  const corners = bboxCorners.map(([x, y]) => [a * x + c * y + e, b * x + d * y + f] as const);
+  const minX = Math.min(...corners.map(([x]) => x));
+  const minY = Math.min(...corners.map(([, y]) => y));
+  const spanX = Math.max(...corners.map(([x]) => x)) - minX;
+  const spanY = Math.max(...corners.map(([, y]) => y)) - minY;
+  if (spanX <= 0 || spanY <= 0) return identity;
+  const sx = rect.width / spanX;
+  const sy = rect.height / spanY;
+  return [sx, 0, 0, sy, rect.x - sx * minX, rect.y - sy * minY] as const;
+}
+
 /** Paint a form field's appearance into the page content, then remove the field. */
 function flattenField(doc: PDFDocument, form: PDFForm, field: PDFTextField | PDFCheckBox, fieldId: string): void {
   const pages = doc.getPages();
   for (const widget of field.acroField.getWidgets()) {
     const page = pages[widgetPageIndex(doc, widget)];
-    // A widget that is on no page shows nothing, so there is nothing to paint.
-    if (!page) continue;
-    let appearance: PDFRef | PDFDict | undefined = widget.getNormalAppearance();
-    if (field instanceof PDFCheckBox) {
-      // A check box keeps one appearance per state; pick the one for its current value.
-      const states = appearance instanceof PDFRef ? doc.context.lookup(appearance) : appearance;
-      const state =
-        states instanceof PDFDict
-          ? (states.get(field.acroField.getValue()) ?? states.get(PDFName.of('Off')))
-          : undefined;
-      appearance = state instanceof PDFRef ? state : undefined;
-    }
-    if (!(appearance instanceof PDFRef)) {
+    // A widget that is on no page, or is hidden, shows nothing, so there is nothing to paint.
+    if (!page || (widget.getFlags() & NOT_SHOWN_FLAGS) !== 0) continue;
+    const appearance = shownAppearance(doc, field, widget);
+    if (!appearance) {
       throw invalid(`Field "${fieldId}": the form field "${field.getName()}" has no appearance to flatten.`, fieldId);
     }
-    const rectangle = widget.getRectangle();
     const key = page.node.newXObject('FlatWidget', appearance);
-    page.pushOperators(pushGraphicsState(), translate(rectangle.x, rectangle.y), drawObject(key), popGraphicsState());
+    const [a, b, c, d, e, f] = appearanceToPage(doc, appearance, widget.getRectangle());
+    page.pushOperators(pushGraphicsState(), concatTransformationMatrix(a, b, c, d, e, f), drawObject(key), popGraphicsState());
   }
   form.removeField(field);
+}
+
+/**
+ * Flatten the form fields that the PDF already had filled in (prefilled by another tool) and
+ * that no request field names. They are flattened with the appearance the signer saw, so the
+ * signed copy cannot be edited, and a later tool cannot redraw a value at a size that does not
+ * fit. A field without an appearance for its value, and an empty field, stays a form field.
+ */
+function flattenPrefilledFields(doc: PDFDocument, form: PDFForm, named: ReadonlySet<string>): void {
+  for (const field of form.getFields()) {
+    if (named.has(field.getName())) continue;
+    let filled = false;
+    try {
+      if (field instanceof PDFTextField) filled = !isBlankText(field.getText() ?? '');
+      else if (field instanceof PDFCheckBox) filled = field.isChecked();
+    } catch {
+      // A value that cannot be read as plain data (rich text, for example) stays a form field.
+      continue;
+    }
+    if (!filled) continue;
+    const acro = field as PDFTextField | PDFCheckBox;
+    const pages = doc.getPages();
+    const paintable = acro.acroField
+      .getWidgets()
+      .every((widget) => !pages[widgetPageIndex(doc, widget)] || shownAppearance(doc, acro, widget) !== undefined);
+    if (paintable) flattenField(doc, form, acro, acro.getName());
+  }
 }
 
 export async function finalizeDocument(
@@ -512,6 +589,12 @@ export async function finalizeDocument(
     modificationDate: stamp,
   });
 
+  if (form) {
+    const named = new Set(
+      request.fields.flatMap((field) => (field.placement.kind === 'acroField' ? [field.placement.name] : [])),
+    );
+    flattenPrefilledFields(doc, form, named);
+  }
   // Fields were given their appearances above; a blanket refresh would redraw
   // untouched fields with a font that cannot encode every character.
   const signed = await doc.save({ updateFieldAppearances: false });
