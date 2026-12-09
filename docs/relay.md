@@ -6,9 +6,9 @@ Design and decisions: issue #65.
 
 ## Feature flag
 
-The relay is off unless the Worker var `RELAY_MODE` is `on` (`packages/relay/wrangler.jsonc`; the production value is `off` for now). While off, every `/relay` path answers 404 `not-found`, the same as an unknown path, so the Worker cannot store a blob or send mail. The web app asks `GET /relay/config` before it mentions email: the start page then describes only the download flow, and the end-of-turn choices show no "Email it". A link from an earlier email (`#relay=...`) fails to open while the relay is off. Tests, `pnpm dev` and the CI relay job set `RELAY_MODE=on`.
+The relay runs only when the Worker var `RELAY_MODE` is `on` (`packages/relay/wrangler.jsonc`). It is `on` in production on sign.silv.app. While off, every `/relay` path answers 404 `not-found`, the same as an unknown path, so the Worker cannot store a blob or send mail. The web app asks `GET /relay/config` before it mentions email: the start page then describes only the download flow, and the end-of-turn choices show no "Email it". A link from an earlier email (`#relay=...`) fails to open while the relay is off. Tests, `pnpm dev` and the CI relay job set `RELAY_MODE=on`.
 
-To turn it on: do the operator setup below, set `RELAY_MODE` to `on` in `wrangler.jsonc`, and deploy.
+To turn it on for a self-hosted Worker: do the operator setup below, set `RELAY_MODE` to `on` in `wrangler.jsonc`, and deploy. To turn it off, set `off` and deploy; open links then fail to open, and the R2 lifecycle rule removes what is stored.
 
 ## Flow
 
@@ -148,7 +148,7 @@ You need a Cloudflare account on Workers Paid with Email Service on. Do these st
 
 Self-hosting: change the bucket name, `MAIL_FROM` and `PUBLIC_ORIGIN` in `packages/relay/wrangler.jsonc`.
 
-Vars: `RELAY_MODE` (`off`, the default, or `on`), `TURNSTILE_MODE` (`off`, the default, or `on`), `TURNSTILE_SITE_KEY` (empty while Turnstile is off), `MAIL_TRANSPORT` (`cloudflare` or `dev-outbox`), `PUBLIC_ORIGIN`, `MAIL_FROM`. Secrets: `RELAY_SESSION_SECRET`; `TURNSTILE_SECRET` only when Turnstile is on. Without the session secret every relay route answers 500.
+Vars: `RELAY_MODE` (`on`, the production value, or `off`), `TURNSTILE_MODE` (`off`, the default, or `on`), `TURNSTILE_SITE_KEY` (empty while Turnstile is off), `MAIL_TRANSPORT` (`cloudflare` or `dev-outbox`), `PUBLIC_ORIGIN`, `MAIL_FROM`. Secrets: `RELAY_SESSION_SECRET`; `TURNSTILE_SECRET` only when Turnstile is on. Without the session secret every relay route answers 500.
 
 `MAIL_TRANSPORT=dev-outbox` and a session secret that starts with `dev-only-` (the one `pnpm dev` passes) work only when `PUBLIC_ORIGIN` is `http://127.0.0.1` or `http://localhost` (any port). With any other origin every relay route answers 500, because the outbox shows every link and key to anyone, and the dev secret is public. `TURNSTILE_MODE=off` works on any origin.
 
@@ -173,7 +173,7 @@ The Worker serves `packages/web/dist` with Workers Static Assets (`packages/rela
 
 ## Local development
 
-`pnpm --filter @sign-pdf/relay dev` runs `wrangler dev` with `RELAY_MODE=on`, `TURNSTILE_MODE=off`, `MAIL_TRANSPORT=dev-outbox` and a dev-only session secret. Mail goes to the local R2 emulator; read it at `GET /relay/dev/outbox`. The default origin is `http://127.0.0.1:8787`; on another port, pass `--port <port> --var PUBLIC_ORIGIN:http://127.0.0.1:<port>` so emailed links point at the local server. A bare `wrangler dev` uses the production vars, so every relay path answers 404 until you pass `--var RELAY_MODE:on`.
+`pnpm --filter @sign-pdf/relay dev` runs `wrangler dev` with `RELAY_MODE=on`, `TURNSTILE_MODE=off`, `MAIL_TRANSPORT=dev-outbox` and a dev-only session secret. Mail goes to the local R2 emulator; read it at `GET /relay/dev/outbox`. The default origin is `http://127.0.0.1:8787`; on another port, pass `--port <port> --var PUBLIC_ORIGIN:http://127.0.0.1:<port>` so emailed links point at the local server. A bare `wrangler dev` uses the production vars, including `MAIL_TRANSPORT=cloudflare`, so pass the `--var` flags above to keep mail in the outbox.
 
 End to end: `packages/web/e2e/relay-worker.spec.ts` runs the whole loop (A emails, B signs, A collects, the final is gone) against a running Worker. Build the web app (`pnpm --filter @sign-pdf/web build`), start the Worker as above, then run `RELAY_E2E_URL=http://127.0.0.1:<port> pnpm --filter @sign-pdf/web exec playwright test -c playwright.relay.config.ts`. The `relay-e2e` CI job does the same.
 

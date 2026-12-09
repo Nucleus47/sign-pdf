@@ -17,8 +17,9 @@ Three ways to run it, all with the same code:
    and you open it on a copy of the web app it hosts, or on [sign.silv.app](https://sign.silv.app).
 3. **In the browser only.** Open a PDF on the site, place the fields yourself, and sign.
 
-The file then goes to the next signer by download, so no file leaves your devices. The
-optional email relay (below) is off on sign.silv.app for now; it is a feature flag.
+The file then goes to the next signer by download, so no file leaves your devices. With two
+signers, sign.silv.app can also email the next signer a link through the optional relay (below),
+which stores only an encrypted copy.
 
 Status: version 2 is being rebuilt on this layout. See [ARCHITECTURE.md](ARCHITECTURE.md)
 for the modules and the sign request format in [`packages/spec`](packages/spec/src/index.ts).
@@ -42,8 +43,8 @@ With two signers, the first signer can email the document to the second instead 
 sending a file. The browser encrypts the document; the optional relay server stores only
 the encrypted copy and emails a link. When the second signer signs, the first signer gets
 a link and a code, downloads the signed PDF on the device that sent it, and the server
-deletes its copy. You can self-host the relay or leave it out. It is off unless the Worker's `RELAY_MODE`
-var is `on`; while off, the site shows only the download flow. See [docs/relay.md](docs/relay.md).
+deletes its copy. You can self-host the relay or leave it out. It runs only when the Worker's `RELAY_MODE`
+var is `on`, as it is on sign.silv.app; while off, the site shows only the download flow. See [docs/relay.md](docs/relay.md).
 
 ## Develop
 
