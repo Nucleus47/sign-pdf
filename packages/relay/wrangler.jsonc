@@ -6,9 +6,9 @@
 //
 // The vars below are the production values. `pnpm dev` overrides the mail
 // transport with --var flags, so a local run never sends mail.
-// RELAY_MODE is the feature flag for the email relay: "off" (the production
-// value for now) answers 404 on every /relay path, so the site shows only the
-// on-device flow. Set it to "on" to offer email hand-off (docs/relay.md).
+// RELAY_MODE is the feature flag for the email relay: "on" (the production
+// value) offers email hand-off (docs/relay.md); "off" answers 404 on every
+// /relay path, so the site shows only the on-device flow.
 // Secrets, never in this file: RELAY_SESSION_SECRET, and TURNSTILE_SECRET only
 // when TURNSTILE_MODE is "on". Turnstile is off until there is real traffic;
 // the rate limits and the daily login caps hold meanwhile (docs/relay.md).
@@ -36,7 +36,7 @@
     { "name": "RL_READ", "namespace_id": "6805", "simple": { "limit": 60, "period": 60 } }
   ],
   "vars": {
-    "RELAY_MODE": "off",
+    "RELAY_MODE": "on",
     "TURNSTILE_MODE": "off",
     "TURNSTILE_SITE_KEY": "",
     "MAIL_TRANSPORT": "cloudflare",

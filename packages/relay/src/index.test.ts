@@ -77,7 +77,7 @@ describe('dev modes', () => {
   });
 });
 
-describe('RELAY_MODE off (the production default)', () => {
+describe('RELAY_MODE off', () => {
   it('answers 404 on every relay path and sends no mail', async () => {
     const send = vi.fn(async () => ({ messageId: 'x' }));
     const off = { ...env, RELAY_MODE: 'off', MAIL_TRANSPORT: 'cloudflare', EMAIL: { send } } as typeof env;

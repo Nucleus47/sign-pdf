@@ -9,9 +9,9 @@ export interface Env {
   RL_UPLOAD: RateLimit;
   RL_READ: RateLimit;
   /**
-   * "on" serves the relay API; anything else (the production default, "off")
-   * makes every /relay path a 404, so the web app shows no email option and
-   * the server never sends mail (docs/relay.md, "Turn the relay on").
+   * "on" (the production value) serves the relay API; anything else, such as
+   * "off", makes every /relay path a 404, so the web app shows no email option
+   * and the server never sends mail (docs/relay.md, "Feature flag").
    */
   RELAY_MODE: string;
   /** "on" checks a Turnstile token on login; "off" skips it (the default, docs/relay.md). */
