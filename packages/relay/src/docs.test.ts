@@ -122,6 +122,7 @@ describe('PUT /relay/docs/:id', () => {
       { 'X-Relay-To': 'b@example.com, victim@example.com' },
       { 'X-Relay-To': '"Boss" <b@example.com>' },
       { 'X-Relay-Password': '2' },
+      { 'X-Relay-Kind': 'final' },
     ];
     for (const extra of cases) {
       const response = await call('PUT', `/relay/docs/${newDocId()}`, {
@@ -149,6 +150,29 @@ describe('POST /relay/docs/:id/send', () => {
     });
     expect(again.status).toBe(409);
     expect(((await again.json()) as { code: string }).code).toBe('already-sent');
+  });
+
+  it('says the sender did not sign when the upload was a one-signer request', async () => {
+    const a = freshEmail('a');
+    const b = freshEmail('b');
+    const session = await signIn(a);
+    const id = newDocId();
+    const upload = await call('PUT', `/relay/docs/${id}`, {
+      headers: { ...uploadHeaders(session, { 'X-Relay-To': b, 'X-Relay-Kind': 'request' }), 'Content-Length': '64' },
+      body: blob(64),
+    });
+    expect(upload.status).toBe(200);
+    expect((await env.BLOBS.head(keys.handoff(id)))!.customMetadata).toMatchObject({ kind: 'request' });
+    const sent = await call('POST', `/relay/docs/${id}/send`, { headers: { Authorization: `Bearer ${session}` }, json: { key: TEST_KEY } });
+    expect(sent.status).toBe(200);
+    const mail = await lastMailTo(b);
+    expect(mail?.text).toContain(`${a} asked you to sign a document.`);
+    expect(mail?.text).not.toContain('signed a document');
+  });
+
+  it('keeps the hand-off wording when X-Relay-Kind is absent or handoff', async () => {
+    const { a, b } = await sentDoc();
+    expect((await lastMailTo(b))?.text).toContain(`${a} signed a document and asked you to sign it.`);
   });
 
   it('adds p=1 and the password line when the sender set a password', async () => {

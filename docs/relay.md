@@ -1,6 +1,6 @@
 # Relay
 
-The relay is an optional server that passes a document from the first signer (A) to the second signer (B) by email. It stores only an encrypted copy. The app works without it: the [hand-off PDF](handoff-pdf.md) stays available as the fallback. The relay is the Cloudflare Worker in `packages/relay`, on the same origin as the web app, under `/relay/*`.
+The relay is an optional server that passes a document by email from a sender (A) to a signer (B): from the first of two signers to the second, or from the person who prepared a one-signer document to its signer. It stores only an encrypted copy. The app works without it: the [hand-off PDF](handoff-pdf.md) stays available as the fallback. The relay is the Cloudflare Worker in `packages/relay`, on the same origin as the web app, under `/relay/*`.
 
 Design and decisions: issue #65.
 
@@ -12,14 +12,14 @@ To turn it on for a self-hosted Worker: do the operator setup below, set `RELAY_
 
 ## Flow
 
-1. A finishes their fields and chooses to email the document to B.
+1. A finishes their fields and chooses to email the document to B. For a one-signer document, A chooses **Email it to the signer** in the prepare view instead, and signs nothing.
 2. A enters their own email address and gets a 6-digit code. A enters the code. The session lasts 24 hours.
-3. A's browser encrypts the hand-off packet with a new random key, uploads the ciphertext, and asks the relay to email B a link. The key is only in the link's `#fragment`. When A sets a passphrase, the browser also wraps the key with it and sends the wrapped key with the same request (see [Collect on any device](#collect-on-any-device)).
+3. A's browser encrypts the hand-off packet (for a one-signer document, the plain packet, without `passes`) with a new random key, uploads the ciphertext, and asks the relay to email B a link. The key is only in the link's `#fragment`. When A sets a passphrase, the browser also wraps the key with it and sends the wrapped key with the same request (see [Collect on any device](#collect-on-any-device)).
 4. B opens the link and taps **Open**, after entering the password if A set one. Nothing is fetched before the tap. B's browser downloads and decrypts the packet and resumes the sign view at B's turn. B signs.
 5. B's browser encrypts the signed PDF with the same key and uploads it, and B downloads their own copy. The relay deletes the hand-off and emails A a link and a 6-digit code.
 6. A opens the link (`#relay=<id>`, no key) on the device that sent the document and enters the code, and the password if A set one. Nothing is fetched before A submits the code. A's browser fetches and decrypts the signed PDF with the key it kept in `localStorage`, downloads it, then deletes the document from the relay (`DELETE`; a failed delete is ignored, the expiry removes it) and removes the kept key. On another device, A enters the code and the passphrase: the browser unwraps the key that comes back with the signed PDF. Without a passphrase, another device cannot open the signed PDF, and the card says to ask B for it. The screens: [collect the signed document](signing.md#collect-the-signed-document).
 
-Two signers only in v1. The browser enforces this: the relay cannot see the packet.
+The browser enforces the shapes: a packet with one finished pass and two signers, or a packet without `passes` and at most one signer. Anything else is refused on B's device. The relay cannot see the packet; the upload header `X-Relay-Kind: request` marks a one-signer packet only so that B's email says A asked for a signature rather than that A signed.
 
 ## Send it again
 
@@ -43,7 +43,7 @@ Same origin as the app. JSON unless noted. Every error is `{error, code}`. Every
 | `POST /relay/login` | Turnstile token, when Turnstile is on | `{email, turnstile}` → `{ok:true}`. The answer is the same when Turnstile fails, a rate limit or a daily cap hits, or the mail fails. Emails a 6-digit code, valid 10 minutes. |
 | `POST /relay/login/verify` | – | `{email, code}` → `{session, expiresAt}`. 401 `bad-code` for a wrong, expired, used or locked code. 5 wrong attempts lock the address until the code expires. |
 | `GET /relay/config` | – | `{turnstileSiteKey}`; empty when `TURNSTILE_MODE=off`, and the page then shows no widget. |
-| `PUT /relay/docs/:id` | `Authorization: Bearer <session>`; `X-Relay-To` (B's address), `X-Relay-Password: 0` or `1`, `Content-Length` | raw ciphertext → `{id, expiresAt}`. The browser chooses the id. Create-only: 409 `id-taken` when any object of that id exists (hand-off, `sent`, final or its gate). 411 without `Content-Length`, 413 `too-large` over 40 MiB. |
+| `PUT /relay/docs/:id` | `Authorization: Bearer <session>`; `X-Relay-To` (B's address), `X-Relay-Password: 0` or `1`, optional `X-Relay-Kind: handoff` (the default) or `request` (a one-signer packet from the prepare view; changes only the wording of B's email), `Content-Length` | raw ciphertext → `{id, expiresAt}`. The browser chooses the id. Create-only: 409 `id-taken` when any object of that id exists (hand-off, `sent`, final or its gate). 411 without `Content-Length`, 413 `too-large` over 40 MiB. |
 | `POST /relay/docs/:id/send` | Bearer, the uploader only | `{key, wrappedKey?}` → `{ok:true}`. `wrappedKey` is 80 base64url characters. It is required when the upload sent `X-Relay-Password: 1` and refused when it sent `0`: 400 `bad-wrapped-key` in both cases and for a malformed one, and no email goes out. Emails B once; 409 `already-sent` after that, and 409 `send-pending` while another `/send` for the same document is still running. 502 `email-failed` lets A try again. |
 | `GET /relay/docs/:id` | the id | raw ciphertext, header `X-Relay-Password`. 404 when missing, expired or already signed. |
 | `PUT /relay/docs/:id/final` | the id; `Content-Length` | raw ciphertext → `{ok:true}`. Create-only: 409 `final-exists`. Deletes the hand-off and emails A. |
@@ -76,7 +76,7 @@ R2 only, no database.
 
 | Object | Holds | Lifetime |
 |---|---|---|
-| `relay/<id>/handoff.bin` | ciphertext; metadata `from`, `to`, `password`, `expiresAt` | 7 days after upload, or until the final is uploaded |
+| `relay/<id>/handoff.bin` | ciphertext; metadata `from`, `to`, `password`, `expiresAt`, and `kind: request` for a one-signer packet | 7 days after upload, or until the final is uploaded |
 | `relay/<id>/sent` | `{state, at, wrappedKey?}`: `pending` while B's email goes out, then `sent` (create-only) | with the hand-off |
 | `relay/<id>/final.bin` | ciphertext of the signed PDF (create-only) | the sooner of upload + 7 days and the final upload + 5 days |
 | `relay/<id>/final.json` | `{to, codeHash, attempts, expiresAt, wrappedKey?}`; the final upload copies `wrappedKey` from `sent` | with the final |

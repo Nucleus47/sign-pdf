@@ -48,7 +48,7 @@ export async function send(id: string, request: Request, env: Env, ctx: Executio
 
   const link = `${env.PUBLIC_ORIGIN}/#relay=${id}&k=${body.data.key}${meta.password ? '&p=1' : ''}`;
   try {
-    await transport.send(nextSignerMessage({ from: meta.from, to: meta.to, link, password: meta.password }));
+    await transport.send(nextSignerMessage({ from: meta.from, to: meta.to, link, password: meta.password, kind: meta.kind }));
   } catch (error) {
     // Let the sender try again. The error code goes to the client, never to a log.
     await releaseSend(env.BLOBS, id);

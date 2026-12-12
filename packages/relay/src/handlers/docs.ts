@@ -32,6 +32,9 @@ export async function upload(id: string, request: Request, env: Env): Promise<Re
   if (!to.success) throw badRequest('X-Relay-To must be an email address.');
   const password = request.headers.get('X-Relay-Password');
   if (password !== '0' && password !== '1') throw badRequest('X-Relay-Password must be 0 or 1.');
+  // Absent means a hand-off, as before this header existed.
+  const kind = request.headers.get('X-Relay-Kind') ?? 'handoff';
+  if (kind !== 'handoff' && kind !== 'request') throw badRequest('X-Relay-Kind must be handoff or request.');
   const length = declaredLength(request);
 
   const leftovers = await Promise.all([
@@ -43,7 +46,7 @@ export async function upload(id: string, request: Request, env: Env): Promise<Re
   const expiresAt = now() + RELAY_TTL_DAYS * DAY_MS;
   const written = await putStream(env.BLOBS, keys.handoff(id), request, length, {
     onlyIf: CREATE_ONLY,
-    customMetadata: handoffMetadata({ from, to: to.data, password: password === '1', expiresAt }),
+    customMetadata: handoffMetadata({ from, to: to.data, password: password === '1', expiresAt, kind }),
   });
   if (!written) throw idTaken();
   return json({ id, expiresAt: new Date(expiresAt).toISOString() });

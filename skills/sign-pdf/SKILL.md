@@ -96,7 +96,7 @@ Tell the user this before you ask for their name, or in the same message as the 
 - The MCP server and the CLI run on this computer. They read the PDF from disk and open the sign view at a local address (127.0.0.1). They upload nothing.
 - The website (sign.silv.app) processes the PDF in the browser. It uploads nothing.
 - Your agent's model provider receives what you read and write in this chat, such as the name, the company and the preview images.
-- Optional email to another signer, only when the site offers it: the relay stores only an encrypted copy, for up to 7 days (the signed copy for up to 5 days), and does not keep the key. The demo does not use this.
+- Optional email to the signer, only when the site offers it: the relay stores only an encrypted copy, for up to 7 days (the signed copy for up to 5 days), and does not keep the key. The demo does not use this.
 
 ### Ask first, and use demo values
 
@@ -145,6 +145,7 @@ Never sign, draw or type a signature for the user, and never tick the consent bo
 3. Call `find_candidates`, scan every page for underscore blanks, account for each blank as agent-filled, human-assigned, or intentionally left blank, write the request, call `validate_request`, then call `render_preview`, look at every image, and report the blank list to the human. Leave out `version` and `document`; the page fills them in.
 4. Call `apply_request` to put the fields on the page.
 5. Press "Continue to sign" so the page opens the sign view, then stop and tell the human to review every field and sign. When the signer is not here, call `download_packet` and give the human the packet file.
+6. When the signer is not here and the document has one signer, the prepare view may also show **Email it to the signer** (only when the site's email relay is on). It emails the signer a link that opens the document in their browser with the fields on it; no file changes hands. Ask the human first: the sender signs in with their own email address and a 6-digit code from their inbox, and the relay keeps only an encrypted copy (up to 7 days; the signed copy up to 5 days). Use only the addresses and the code the human gives you. When the signer signs, the sender gets an email with a link and a code; the link opens the signed PDF in the browser that sent it.
 
 The tools exist only in the prepare view. Never operate the sign view. To hand a request to the human by link, use `https://sign.silv.app/#request=<percent-encoded request JSON>`. See https://sign.silv.app/llms.txt.
 

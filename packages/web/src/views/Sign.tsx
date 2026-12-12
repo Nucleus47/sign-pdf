@@ -185,11 +185,16 @@ export function Sign({ job, onDocState, onBackToPrepare, onStartOver }: SignProp
     );
   };
 
+  // Who gets an emailed document back: the first signer of a two-signer
+  // hand-off, or the sender who prepared a one-signer document.
+  const relayRequester = (resolved: ResolvedRequest) =>
+    job.handoff ? signerLabel(signersOf(resolved), 0) : 'the sender';
+
   // An emailed document: encrypt the signed PDF and upload it for the first
-  // signer. The download does not wait for it, and a failure can be tried again.
+  // signer, or for the sender. The download does not wait for it, and a failure can be tried again.
   const sendToRelay = (relay: NonNullable<SignJob['relay']>, resolved: ResolvedRequest, result: FinalizeResult) => {
     setPhase({ name: 'signed', resolved, result, sent: 'sending' });
-    const requester = signerLabel(signersOf(resolved), 0);
+    const requester = relayRequester(resolved);
     void sendRelayFinal(relayClient(), { ...relay, requester }, result.pdf).then((sent) =>
       setPhase({ name: 'signed', resolved, result, sent }),
     );
@@ -205,7 +210,7 @@ export function Sign({ job, onDocState, onBackToPrepare, onStartOver }: SignProp
         resolved={resolved}
         result={result}
         sent={phase.sent}
-        {...(relay ? { sentTo: signerLabel(signersOf(resolved), 0) } : {})}
+        {...(relay ? { sentTo: relayRequester(resolved) } : {})}
         {...(token ? { onSendAgain: () => sendBack(token, resolved, result) } : {})}
         {...(relay ? { onSendAgain: () => sendToRelay(relay, resolved, result) } : {})}
         onStartOver={() => onStartOver()}
