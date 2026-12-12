@@ -48,7 +48,7 @@ print name (page 3). These stay empty for demo scope. The skill has the full inv
    at a local address (127.0.0.1). This website processes the PDF in the browser and
    uploads nothing. Your agent's model provider receives what you read and write in the
    chat, such as the name, the company and the preview images. Only the optional email to
-   another signer stores an encrypted copy on the relay, for up to 7 days (the signed copy
+   a signer stores an encrypted copy on the relay, for up to 7 days (the signed copy
    up to 5 days), and the relay does not keep the key; the demo does not use it.
 2. Ask the user: "Can I put your name and company on the demo NDA?" On yes, use the user's
    company for Party A and the user's name for Print name and the signer name. On no, use
@@ -93,7 +93,10 @@ can also give the person a packet to open on this site.
 - Hand off: you prepare the file and open it in the person's browser; the person signs. You
   can also give the person the packet file (`*.signpacket.json`), or the PDF plus the request
   JSON, to open on this site. Each signer downloads the file and sends it on to the next
-  signer.
+  signer. When the site's email relay is on, a one-signer document can also go out from the
+  prepare view with "Email it to the signer": the sender confirms their own email with a
+  6-digit code, the signer gets a link that opens the document in the browser, and the
+  signed copy comes back to the sender by email link. Ask the person before you send.
 
 ## Browser agent API
 

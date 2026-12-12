@@ -247,6 +247,21 @@ describe('open an emailed document', () => {
     expect(await screen.findByTestId('relay-open-error')).toHaveAttribute('data-code', 'invalid-handoff');
     expect(screen.getByTestId('app-root')).toHaveAttribute('data-view', 'relay-open');
   });
+
+  it('refuses a packet from the prepare view (no passes) that names two signers', async () => {
+    const user = userEvent.setup();
+    const plain = new TextEncoder().encode(JSON.stringify({ kind: 'sign-pdf.packet' }));
+    relay({ fetchHandoff: vi.fn(() => Promise.resolve({ ok: true as const, value: { blob: plain, password: false } })) });
+    const core = mount(false);
+    const decodePacket = vi.fn<CoreApi['decodePacket']>(() =>
+      Promise.resolve({ packet: contents().packet, pdf: contents().pdf } as Awaited<ReturnType<CoreApi['decodePacket']>>),
+    );
+    restore.push(setCore(fakeCore({ decodePacket, decodeHandoff: core.decodeHandoff })));
+    await user.click(screen.getByTestId('relay-open-button'));
+    expect(await screen.findByTestId('relay-open-error')).toHaveAttribute('data-code', 'invalid-handoff');
+    expect(decodePacket).toHaveBeenCalledTimes(1);
+    expect(core.decodeHandoff).not.toHaveBeenCalled();
+  });
 });
 
 describe('the end of the next signer’s turn', () => {

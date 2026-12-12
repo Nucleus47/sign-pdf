@@ -25,6 +25,8 @@ export interface PreparedHandoff {
   wrappedKey?: string;
   /** Set once the relay stored the blob. */
   expiresAt?: string;
+  /** `request`: a packet from the prepare view for its one signer; the sender did not sign. */
+  kind?: 'request';
 }
 
 export type PrepareResult = { ok: true; prepared: PreparedHandoff } | { ok: false; tooLarge: true; bytes: number };
@@ -34,7 +36,12 @@ export type PrepareResult = { ok: true; prepared: PreparedHandoff } | { ok: fals
  * passphrase when there is one. `password` is undefined for none; one that
  * RelayPassphrase refuses (under 8 characters) throws TypeError.
  */
-export async function prepareHandoff(packetText: string, to: string, password?: string): Promise<PrepareResult> {
+export async function prepareHandoff(
+  packetText: string,
+  to: string,
+  password?: string,
+  kind?: 'request',
+): Promise<PrepareResult> {
   if (password !== undefined && !RelayPassphrase.safeParse(password).success) {
     throw new TypeError('The passphrase is too short or too long.');
   }
@@ -44,6 +51,7 @@ export async function prepareHandoff(packetText: string, to: string, password?: 
   const blob = await encryptBlob(docKey, id, 'handoff', new TextEncoder().encode(packetText));
   if (blob.byteLength > RELAY_MAX_BLOB_BYTES) return { ok: false, tooLarge: true, bytes: blob.byteLength };
   const prepared: PreparedHandoff = { id, key: keyToFragment(raw), blob, to, password: password !== undefined };
+  if (kind) prepared.kind = kind;
   if (password !== undefined) prepared.wrappedKey = await wrapKey(raw, id, password);
   return { ok: true, prepared };
 }
@@ -73,6 +81,7 @@ export async function deliverHandoff(
       to: prepared.to,
       password: prepared.password,
       blob: prepared.blob,
+      ...(prepared.kind ? { kind: prepared.kind } : {}),
     });
     if (!uploaded.ok) return { ...uploaded, step: 'upload' };
     prepared.expiresAt = uploaded.value.expiresAt;

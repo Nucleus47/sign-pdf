@@ -51,6 +51,13 @@ export interface EmailHandoffProps {
    * when they could not be kept.
    */
   onPrepared?: (prepared: PreparedHandoff) => Promise<boolean>;
+  /**
+   * `request`: the prepare view sends a packet to its one signer; the sender
+   * did not sign, and the relay's email says so. Absent for a hand-off.
+   */
+  kind?: 'request';
+  /** The fallback button's words. */
+  downloadLabel?: string;
   onSent: (sent: EmailSent) => void;
   onDownloadInstead: () => void;
   onClose: () => void;
@@ -89,6 +96,8 @@ export function EmailHandoff({
   fileName,
   initialTo = '',
   onPrepared,
+  kind,
+  downloadLabel = 'Download PDF instead',
   onSent,
   onDownloadInstead,
   onClose,
@@ -193,12 +202,12 @@ export function EmailHandoff({
         setWork('preparing');
         packet.current ??= buildPacket();
         const text = await packet.current;
-        const result = await prepareHandoff(text, address, secret);
+        const result = await prepareHandoff(text, address, secret, kind);
         if (!result.ok) {
           prepared.current = null;
           setStep('recipient');
           setProblem({
-            text: `Too large to email. Download the PDF for ${next} instead.`,
+            text: kind === 'request' ? 'Too large to email. Download the packet instead.' : `Too large to email. Download the PDF for ${next} instead.`,
             failure: relayFailure('too-large', 'encrypt'),
             download: true,
           });
@@ -362,7 +371,7 @@ export function EmailHandoff({
       data-testid="email-download-instead"
       onClick={onDownloadInstead}
     >
-      Download PDF instead
+      {downloadLabel}
     </button>
   );
 

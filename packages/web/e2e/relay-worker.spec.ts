@@ -4,7 +4,8 @@
  * link in a fresh browser and signs, the relay emails A a code, and A opens
  * the return link in the browser that sent the email, enters the code and
  * downloads the signed PDF, which the relay then deletes. A third case
- * collects in a fresh browser with the passphrase (issue #105).
+ * collects in a fresh browser with the passphrase (issue #105). The last case
+ * sends a one-signer document straight from the prepare view.
  *
  * Skipped unless RELAY_E2E_URL names the Worker, e.g.
  *   RELAY_E2E_URL=http://127.0.0.1:<port> pnpm --filter @sign-pdf/web exec playwright test -c playwright.relay.config.ts
@@ -320,4 +321,62 @@ test('A emails it again from "Documents you sent" under a new link; the old link
   await expect(pageB.getByTestId('app-root')).toHaveAttribute('data-state', 'awaiting-human');
   await b.close();
   await first.a.close();
+});
+
+test('a one-signer document goes out from the prepare view; the signer signs; the sender collects', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const from = `prepare-${A_EMAIL}`;
+  const signer = 'only-signer@example.test';
+  const a = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } });
+  const page = await a.newPage();
+  await page.goto(`${origin}/`);
+  // The bundled sample has one signer and its fields placed.
+  await page.getByTestId('load-sample').click();
+  await expect(page.getByTestId('app-root')).toHaveAttribute('data-state', 'preparing');
+  await page.getByTestId('prepare-email').click();
+  await page.getByTestId('email-to').fill(signer);
+  await page.getByTestId('email-continue').click();
+  await page.getByTestId('email-own').fill(from);
+  const before = (await outbox()).length;
+  await page.getByTestId('email-send-code').click();
+  await expect.poll(async () => (await outbox()).length).toBeGreaterThan(before);
+  const code = /code is (\d{6})/.exec((await outbox()).at(-1)?.text ?? '')?.[1] ?? '';
+  await page.getByTestId('email-code-input').fill(code);
+  const sentBefore = (await outbox()).length;
+  await page.getByTestId('email-verify').click();
+  await expect(page.getByTestId('prepare-emailed')).toContainText(signer);
+  await shoot(page, 'prepare-emailed');
+  const toSigner = (await outbox()).slice(sentBefore).find((message) => message.to === signer);
+  // The sender did not sign, and the email says so.
+  expect(toSigner?.text).toContain(`${from} asked you to sign a document.`);
+  const link = /https?:\/\/\S+#relay=\S+/.exec(toSigner?.text ?? '')?.[0] ?? '';
+  expect(link).toContain('&k=');
+
+  // The signer opens the link in a fresh browser: fields on the page, no file to download.
+  const b = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } });
+  const pageB = await b.newPage();
+  await pageB.goto(link);
+  await pageB.getByTestId('relay-open-button').click();
+  await expect(pageB.getByTestId('app-root')).toHaveAttribute('data-state', 'awaiting-human');
+  await expect(pageB.getByTestId('field-box-party_a')).toContainText('Example Co.');
+  const returnBefore = (await outbox()).length;
+  await sign(pageB, 'Only Signer');
+  await pageB.getByTestId('sign-button').click();
+  await expect(pageB.getByTestId('sent-status')).toContainText('Sent back to the sender.');
+  await b.close();
+  const toA = (await outbox()).slice(returnBefore).find((message) => message.to === from);
+  expect(toA?.text).toMatch(/Your code: \d{6}/);
+
+  // The sender collects in the browser that sent it.
+  const returnLink = /https?:\/\/\S+#relay=[A-Za-z0-9_-]+/.exec(toA?.text ?? '')?.[0] ?? '';
+  const returnCode = /Your code: (\d{6})/.exec(toA?.text ?? '')?.[1] ?? '';
+  const collect = await a.newPage();
+  await collect.goto(returnLink);
+  await collect.getByTestId('relay-collect-code').fill(returnCode);
+  const [download] = await Promise.all([collect.waitForEvent('download'), collect.getByTestId('relay-collect-button').click()]);
+  expect(download.suggestedFilename()).toBe('demo-nda-signed.pdf');
+  // A clean audit record: the PDF verifies with no problems.
+  await auditOf(await readFile(await download.path()));
+  await expect(collect.getByTestId('relay-collect-done')).toContainText('The copy on the server is deleted.');
+  await a.close();
 });

@@ -19,9 +19,18 @@ export function loginCodeMessage(to: string, code: string): MailMessage {
   };
 }
 
-export function nextSignerMessage(opts: { from: string; to: string; link: string; password: boolean }): MailMessage {
+export function nextSignerMessage(opts: {
+  from: string;
+  to: string;
+  link: string;
+  password: boolean;
+  /** `request`: the sender prepared the document and did not sign it. */
+  kind?: 'handoff' | 'request';
+}): MailMessage {
   const lines = [
-    `${opts.from} signed a document and asked you to sign it.`,
+    opts.kind === 'request'
+      ? `${opts.from} asked you to sign a document.`
+      : `${opts.from} signed a document and asked you to sign it.`,
     '',
     `Open it: ${opts.link}`,
     '',

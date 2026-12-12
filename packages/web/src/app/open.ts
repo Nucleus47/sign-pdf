@@ -152,20 +152,28 @@ export async function openPdfBytes(name: string, bytes: Uint8Array): Promise<Ope
 }
 
 /**
- * An emailed hand-off (issue #65), already decrypted: packet JSON bytes. It
- * resumes at the next signer's turn like a hand-off PDF. The relay's v1 is two
- * signers and one finished turn; anything else is refused as invalid hand-off data.
+ * An emailed document (issue #65), already decrypted: packet JSON bytes. Two
+ * kinds, told apart by the packet's `passes`:
+ *
+ * - A hand-off from the first of two signers (`passes` with one finished
+ *   turn). It resumes at the second signer's turn like a hand-off PDF.
+ * - A packet from the prepare view for its one signer (no `passes`). It opens
+ *   at that signer's turn, as a downloaded packet does.
+ *
+ * Anything else is refused as invalid hand-off data.
  */
 export async function openRelayPacket(relay: { id: string; docKey: CryptoKey }, data: Uint8Array): Promise<Opened> {
   try {
-    const handoff = await core.decodeHandoff(data);
-    if ((handoff.packet.request.signers?.length ?? 0) !== 2 || handoff.passes.length !== 1) {
+    if (!hasPasses(data)) {
+      const { packet, pdf } = await core.decodePacket(new TextDecoder('utf-8', { fatal: true }).decode(data));
+      if ((packet.request.signers?.length ?? 0) > 1) return signerCountProblem();
       return {
-        kind: 'error',
-        message: 'This document cannot be signed here: an emailed document has two signers, and one of them has signed.',
-        failure: { code: 'invalid-handoff', message: 'relay-signer-count' },
+        kind: 'sign',
+        job: { document: { name: packet.request.document.name, bytes: pdf }, request: packet.request, origin: 'relay', relay },
       };
     }
+    const handoff = await core.decodeHandoff(data);
+    if ((handoff.packet.request.signers?.length ?? 0) !== 2 || handoff.passes.length !== 1) return signerCountProblem();
     return {
       kind: 'sign',
       job: {
@@ -178,6 +186,23 @@ export async function openRelayPacket(relay: { id: string; docKey: CryptoKey }, 
     };
   } catch (error) {
     return failWith(error);
+  }
+}
+
+const signerCountProblem = (): Opened => ({
+  kind: 'error',
+  message:
+    'This document cannot be signed here: an emailed document has one signer, or two signers of whom the first has signed.',
+  failure: { code: 'invalid-handoff', message: 'relay-signer-count' },
+});
+
+/** True unless the bytes are a JSON object without `passes`; the decoders check the rest. */
+function hasPasses(data: Uint8Array): boolean {
+  try {
+    const json: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
+    return typeof json !== 'object' || json === null || Array.isArray(json) || 'passes' in json;
+  } catch {
+    return true;
   }
 }
 

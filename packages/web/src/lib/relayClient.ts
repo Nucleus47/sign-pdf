@@ -7,7 +7,7 @@
  *   GET  /relay/config               → { turnstileSiteKey }
  *   POST /relay/login                { email, turnstile } → { ok: true }
  *   POST /relay/login/verify         { email, code } → { session, expiresAt }
- *   PUT  /relay/docs/:id             Bearer; X-Relay-To, X-Relay-Password; raw ciphertext → { id, expiresAt }
+ *   PUT  /relay/docs/:id             Bearer; X-Relay-To, X-Relay-Password, X-Relay-Kind?; raw ciphertext → { id, expiresAt }
  *   POST /relay/docs/:id/send        Bearer; { key, wrappedKey? } → { ok: true }
  *   GET  /relay/docs/:id             → raw ciphertext; header X-Relay-Password: 0|1 (the next signer)
  *   PUT  /relay/docs/:id/final       raw ciphertext → { ok: true } (the next signer)
@@ -209,6 +209,8 @@ export interface UploadInput {
   password: boolean;
   /** The encrypted hand-off packet. */
   blob: Uint8Array;
+  /** `request`: the sender prepared it for one signer and did not sign. Sent as X-Relay-Kind; absent means a hand-off. */
+  kind?: 'request';
 }
 
 /** The encrypted signed PDF as the relay serves it to the first signer. */
@@ -400,6 +402,7 @@ export function createRelayClient(options: RelayClientOptions = {}): RelayClient
             'Content-Length': String(input.blob.byteLength),
             'X-Relay-To': input.to,
             'X-Relay-Password': input.password ? '1' : '0',
+            ...(input.kind === 'request' ? { 'X-Relay-Kind': 'request' } : {}),
           },
           body: new Blob([input.blob.slice()], { type: 'application/octet-stream' }),
         },

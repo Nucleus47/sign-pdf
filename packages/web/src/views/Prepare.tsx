@@ -9,6 +9,7 @@ import { isSigningField, type FieldType, type PageInfo, type Rect, type SignRequ
 import type { AgentResult } from '../agent/api.ts';
 import { useAgentApi } from '../agent/expose.ts';
 import type { LoadedDocument } from '../app/open.ts';
+import { EmailHandoff, type EmailSent } from '../components/EmailHandoff.tsx';
 import { ErrorDetails } from '../components/ErrorDetails.tsx';
 import { FieldCanvas, FieldKeyboardHelp, type CanvasField } from '../components/FieldCanvas.tsx';
 import { PdfViewer } from '../components/PdfViewer.tsx';
@@ -35,6 +36,8 @@ import {
 } from '../lib/fields.ts';
 import { APP_BAR_SLOT_ID, showFieldBox, visiblePage } from '../lib/dom.ts';
 import { savePacketFile, saveRequestFile } from '../lib/exports.ts';
+import { signedFileName } from '../lib/signing.ts';
+import { useRelayAvailable } from '../lib/useRelayAvailable.ts';
 import { clampRect, DEFAULT_FIELD_SIZE, defaultRectAt, growRect, moveRect, type PagePoint } from '../lib/geometry.ts';
 import {
   cycleField,
@@ -360,6 +363,13 @@ export function Prepare({ document: doc, state, dispatch, onContinue, initialReq
   };
 
   const ready = issues.length === 0;
+  // Email from here goes to the one signer of a one-signer document; a
+  // two-signer document is emailed by its first signer at the end of their turn.
+  const canEmail = useRelayAvailable(state.signers.length <= 1);
+  const [emailing, setEmailing] = useState(false);
+  const [emailed, setEmailed] = useState<EmailSent | null>(null);
+  const signerName =
+    displayText(state.signers[0]?.name ?? state.details.signerName).trim() || 'the signer';
   const canContinue = state.fields.length > 0 && ready;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   useEffect(() => setBarSlot(document.getElementById(APP_BAR_SLOT_ID)), []);
@@ -604,6 +614,20 @@ export function Prepare({ document: doc, state, dispatch, onContinue, initialReq
             >
               Continue to sign
             </button>
+            {canEmail && (
+              <button
+                type="button"
+                className="button"
+                data-testid="prepare-email"
+                disabled={!ready}
+                onClick={() => {
+                  setExportError(null);
+                  setEmailing(true);
+                }}
+              >
+                Email it to the signer
+              </button>
+            )}
             <button
               type="button"
               className="button"
@@ -617,13 +641,45 @@ export function Prepare({ document: doc, state, dispatch, onContinue, initialReq
               Download request JSON
             </button>
           </div>
+          {emailed && (
+            <div className={emailed.stored ? 'notice success' : 'notice warning'} role="status" data-testid="prepare-emailed">
+              <p>
+                Emailed to <strong>{emailed.to}</strong>. When <span className={UNTRUSTED_TEXT_CLASS}>{signerName}</span> signs,
+                you get an email with a link and a code.
+              </p>
+              <p>
+                {emailed.stored
+                  ? 'Open that link in this browser to download the signed PDF.'
+                  : 'This browser could not keep the key for the signed PDF: ask the signer for their copy.'}
+              </p>
+            </div>
+          )}
           <p className="hint">
             The packet holds the PDF and the fields in one file. The request JSON holds the fields
             only.
+            {canEmail && ' Email sends an encrypted copy; the key is only in the link the signer gets.'}
           </p>
         </section>
       </aside>
       {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
+      {emailing && (
+        <EmailHandoff
+          next={signerName}
+          kind="request"
+          downloadLabel="Download packet instead"
+          fileName={signedFileName(displayText(doc.name))}
+          buildPacket={async () => core.encodePacket(await core.createPacket(doc.bytes, request()))}
+          onSent={(sent) => {
+            setEmailing(false);
+            setEmailed(sent);
+          }}
+          onDownloadInstead={() => {
+            setEmailing(false);
+            void downloadPacket();
+          }}
+          onClose={() => setEmailing(false)}
+        />
+      )}
     </main>
   );
 }
