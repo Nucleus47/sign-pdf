@@ -27,6 +27,8 @@ A signature is never put on a field without the signer's tap. One signer's signa
 
 ## Email the next signer
 
+A one-signer document can be emailed from the prepare view: **Email it to the signer**, under "Continue to sign" in "Hand it over", shows when the relay is on and the request has at most one signer. It opens the same panel, titled "Email it to <signer>", with "Download packet instead" as the fallback. After the send, "Hand it over" says who it went to and that the sender gets an email with a link and a code when the signer signs. The signer's link opens at their turn, with the fields on the page; when they sign, the signed screen says "Sent back to the sender." The sender collects as below.
+
 With exactly two signers, the first signer can email the document instead of downloading it. The choice shows only when the server has the relay: the page reads `GET /relay/config` when the turn opens, and any other answer (a 404, or the page a static host or the local app sends instead) hides it. The signer types the next signer's address in "<next signer>'s email" in the block of choices, so they see it before they send. "Email it" stays disabled until the address is a valid email. "Email it" opens a panel titled "Email it to <next signer>":
 
 1. The panel shows the address ("To <address>") and asks for an optional passphrase of at least 8 characters. The hint says: "B needs this passphrase; tell them separately. At least 8 characters. It makes the document unreadable to anyone else, including this service. It also lets you collect the signed PDF on another device." A shorter passphrase says "The passphrase needs at least 8 characters. Leave it empty for none." and sends nothing.

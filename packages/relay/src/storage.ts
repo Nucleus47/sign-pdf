@@ -2,7 +2,9 @@
  * Every R2 object the relay keeps, and the expiry check on each read.
  *
  * - `relay/<id>/handoff.bin`: the encrypted hand-off packet. Metadata `from`,
- *   `to`, `password` ("0" or "1"), `expiresAt` (ms since the epoch).
+ *   `to`, `password` ("0" or "1"), `expiresAt` (ms since the epoch), and
+ *   `kind` "request" when the sender prepared the document and did not sign it
+ *   (absent for a hand-off from the first of two signers).
  * - `relay/<id>/sent`: marker, created once when the next signer is emailed.
  *   `{state, at, wrappedKey?}`; the wrapped key (issue #105) moves to the
  *   final gate when the final is uploaded.
@@ -35,11 +37,15 @@ export const CREATE_ONLY: R2Conditional = { etagDoesNotMatch: '*' };
 
 type Background = (promise: Promise<unknown>) => void;
 
+/** `handoff`: the first of two signers signed and sends it on. `request`: the sender prepared it for one signer and did not sign. */
+export type HandoffKind = 'handoff' | 'request';
+
 export interface HandoffMeta {
   from: string;
   to: string;
   password: boolean;
   expiresAt: number;
+  kind: HandoffKind;
 }
 
 export function handoffMetadata(meta: HandoffMeta): Record<string, string> {
@@ -48,6 +54,7 @@ export function handoffMetadata(meta: HandoffMeta): Record<string, string> {
     to: meta.to,
     password: meta.password ? '1' : '0',
     expiresAt: String(meta.expiresAt),
+    ...(meta.kind === 'request' ? { kind: 'request' } : {}),
   };
 }
 
@@ -55,7 +62,7 @@ function parseHandoffMeta(object: R2Object): HandoffMeta | null {
   const m = object.customMetadata ?? {};
   const expiresAt = Number(m.expiresAt);
   if (!m.from || !m.to || !Number.isFinite(expiresAt)) return null;
-  return { from: m.from, to: m.to, password: m.password === '1', expiresAt };
+  return { from: m.from, to: m.to, password: m.password === '1', expiresAt, kind: m.kind === 'request' ? 'request' : 'handoff' };
 }
 
 /** Deletes every object of one document. Missing keys are fine. */
